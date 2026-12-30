@@ -7,6 +7,22 @@ versionnage selon [Semantic Versioning](https://semver.org/lang/fr/).
 
 ---
 
+## [Non publié]
+
+### Corrigé
+
+- **`EmecfApiError` conserve la description de la DGI** : lorsque l'API renvoie un `errorCode` (HTTP 200 ou 400),
+  `details.description` reprend désormais le `errorDesc` de la DGI au lieu du libellé du dictionnaire, qui reste
+  utilisé en repli. Comportement aligné sur celui des autres statuts HTTP.
+- Le message par défaut d'un code non documenté indique désormais ce code.
+
+### Ajouté
+
+- Champs optionnels sur `EmecfErrorDetails` : `httpStatus`, `apiDescription`, `responseData`, `endpoint`.
+- Code d'erreur `18` (libellé déduit d'un cas observé : client de l'avoir différent de celui de la facture originale).
+
+---
+
 ## [2.0.0] — 2026-06-04
 
 ### ⚠️ Changements incompatibles (breaking changes)

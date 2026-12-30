@@ -114,10 +114,19 @@ try {
 } catch (error) {
   if (error instanceof EmecfApiError) {
     console.error(error.details.code);        // ex. '8', 'NETWORK_ERROR'
-    console.error(error.details.description); // ex. 'La facture doit contenir des articles'
+    console.error(error.details.description); // description de la DGI si fournie, sinon celle de la librairie
+    console.error(error.details.httpStatus);     // ex. 200, 400
+    console.error(error.details.apiDescription); // errorDesc brut renvoyé par la DGI
+    console.error(error.details.endpoint);       // ex. 'POST https://…/api/invoice/'
+    console.error(error.details.responseData);   // corps brut de la réponse
   }
 }
 ```
+
+`details.stack` contient l'erreur Axios d'origine, y compris l'en-tête `Authorization` : ne le journalisez pas tel quel.
+
+> Facture d'avoir (`FA` / `EA`) : le bloc `client` doit reprendre celui déclaré sur la facture d'origine (même IFU,
+> même vide). Un IFU différent est refusé par la DGI (code `18` observé).
 
 Codes d'erreur notables :
 

@@ -3,8 +3,20 @@ import {AxiosResponse} from 'axios';
 export interface EmecfErrorDetails {
     code: string;
     description: string;
+    /** Statut HTTP renvoyé par l'API e-MECeF, si disponible. */
+    httpStatus?: number;
+    /** `errorDesc` brut renvoyé par l'API e-MECeF, non modifié. */
+    apiDescription?: string;
+    /** Corps brut de la réponse de l'API e-MECeF. */
+    responseData?: unknown;
+    /** Méthode et URL de l'appel en échec, ex. `POST /invoice/`. */
+    endpoint?: string;
     stack?: unknown;
 }
+
+type ApiErrorBody = { errorCode?: string | number; errorDesc?: string };
+
+type RequestConfigLike = { method?: string; baseURL?: string; url?: string };
 
 export class EmecfApiError extends Error {
     public readonly details: EmecfErrorDetails;
@@ -19,14 +31,15 @@ export class EmecfApiError extends Error {
      * Vérifie qu'une réponse HTTP 200 ne contient pas un errorCode applicatif.
      * Lance directement un EmecfApiError si c'est le cas.
      */
-    static checkSuccessResponse<T>(response: AxiosResponse<T & { errorCode?: string }>): T {
-        if (response?.data?.errorCode) {
-            throw new EmecfApiError({
-                code: response.data.errorCode,
-                description: getErrorMessage(response.data.errorCode),
+    static checkSuccessResponse<T>(response: AxiosResponse<T & ApiErrorBody>): T {
+        const data = response?.data;
+        if (data?.errorCode) {
+            throw EmecfApiError.fromBody(data, {
+                httpStatus: response.status,
+                endpoint: describeEndpoint(response.config),
             });
         }
-        return response.data;
+        return data;
     }
 
     /**
@@ -34,62 +47,81 @@ export class EmecfApiError extends Error {
      */
     static fromResponse(error: unknown): EmecfApiError {
         const asAxiosError = error as {
-            response?: AxiosResponse & { data?: { errorCode?: string; errorDesc?: string } };
+            response?: AxiosResponse<ApiErrorBody>;
+            config?: RequestConfigLike;
             message?: string;
             code?: string;
         };
+        const endpoint = describeEndpoint(asAxiosError?.config);
 
         // Erreur réseau (pas de réponse du serveur)
-        if (!asAxiosError.response) {
+        if (!asAxiosError?.response) {
             return new EmecfApiError({
                 code: 'NETWORK_ERROR',
                 description: getErrorMessage('NETWORK_ERROR'),
+                endpoint,
                 stack: error,
             });
         }
 
-        if (asAxiosError.response.status === 400) {
-            if (asAxiosError.response.data?.errorCode) {
-                return new EmecfApiError({
-                    code: asAxiosError.response.data.errorCode,
-                    description: getErrorMessage(asAxiosError.response.data.errorCode),
-                    stack: error,
-                });
-            }
+        const {status, data} = asAxiosError.response;
+        const context = {httpStatus: status, endpoint, stack: error};
+
+        // Code applicatif renvoyé par la DGI : sa description prime, quel que soit le statut HTTP.
+        if (data?.errorCode) {
+            return EmecfApiError.fromBody(data, context);
+        }
+
+        if (status === 400) {
             return new EmecfApiError({
                 code: 'BAD_REQUEST',
                 description: getErrorMessage('BAD_REQUEST'),
-                stack: error,
+                responseData: data,
+                ...context,
             });
         }
 
-        if (asAxiosError.response.status === 500) {
+        if (status === 500) {
             return new EmecfApiError({
                 code: 'INTERNAL_SERVER_ERROR',
                 description: getErrorMessage('INTERNAL_SERVER_ERROR'),
-                stack: error,
-            });
-        }
-
-        if (asAxiosError.response.data?.errorCode) {
-            const {errorCode, errorDesc} = asAxiosError.response.data;
-            return new EmecfApiError({
-                code: errorCode,
-                description: errorDesc || getErrorMessage(errorCode),
-                stack: error,
+                responseData: data,
+                ...context,
             });
         }
 
         return new EmecfApiError({
             code: 'UNKNOWN_ERROR',
             description: asAxiosError.message || getErrorMessage('UNKNOWN_ERROR'),
-            stack: error,
+            responseData: data,
+            ...context,
+        });
+    }
+
+    private static fromBody(
+        data: ApiErrorBody,
+        context: Pick<EmecfErrorDetails, 'httpStatus' | 'endpoint' | 'stack'>,
+    ): EmecfApiError {
+        const code = String(data.errorCode);
+        const apiDescription = data.errorDesc?.trim() || undefined;
+        return new EmecfApiError({
+            code,
+            description: apiDescription || getErrorMessage(code),
+            apiDescription,
+            responseData: data,
+            ...context,
         });
     }
 }
 
+function describeEndpoint(config?: RequestConfigLike): string | undefined {
+    if (!config?.url && !config?.baseURL) return undefined;
+    return `${(config.method || 'get').toUpperCase()} ${config.baseURL ?? ''}${config.url ?? ''}`;
+}
+
 export function getErrorMessage(errorCode: string): string {
-    return errors[errorCode] || 'Contactez le support technique e-mecef pour plus d\'assistance.';
+    return errors[errorCode]
+        || `Code e-MECeF ${errorCode} non documenté par la librairie. Contactez le support technique e-mecef pour plus d'assistance.`;
 }
 
 export const errors: Record<string, string> = {
@@ -110,6 +142,9 @@ export const errors: Record<string, string> = {
     '10': 'La référence de la facture originale ne peut pas être validée, veuillez réessayer plus tard',
     '11': 'La référence de la facture originale n\'est pas valide (la facture originale est introuvable)',
     '12': 'La référence de la facture originale n\'est pas valide (le montant sur la facture d\'avoir a dépassé le montant de la facture originale)',
+    // Libellé déduit d'un cas observé (non documenté par la DGI) : avoir déclaré avec un IFU client
+    // différent de celui de la facture originale.
+    '18': 'Les informations du client de la facture d\'avoir ne correspondent pas à celles de la facture originale (IFU notamment)',
     '20': 'La facture n\'existe pas ou elle est déjà finalisée / annulée',
     '99': 'Erreur lors du traitement de la demande',
 };
